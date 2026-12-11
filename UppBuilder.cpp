@@ -467,36 +467,33 @@ std::string ResolveSiblingRepoPath(const std::string& repo_name, const std::stri
 std::string ResolvePatchedUppsrcPath(const std::string& cli_override, const std::string& repo_root) {
     if (!cli_override.empty()) return NormalizePath(cli_override);
 
-    std::string env = GetEnvValue("UPP_PATCHED_UPPSRC");
+    std::string env = GetEnvValue("UPP_STAGED_UPPSRC");
     if (!env.empty()) return NormalizePath(env);
 
     // Check local repo options
     std::vector<std::string> local_candidates = {
-        JoinPath(repo_root, "patched-uppsrc"),
-        JoinPath(repo_root, "applied-patches")
+        JoinPath(repo_root, "staged/uppsrc")
     };
     for (const auto& c : local_candidates) {
         if (DirectoryExists(c)) return NormalizePath(c);
     }
 
-    // Check BazaarCore location
+    // BazaarCore owns the staged assembly at <bazaarcore>/staged/uppsrc.
+    // Return it even when missing, so --apply-patches materializes it there.
     std::string bazaarcore = ResolveBazaarCorePath("", repo_root);
-    if (!bazaarcore.empty()) {
-        std::string bc_patched = JoinPath(bazaarcore, "patched-uppsrc");
-        if (DirectoryExists(bc_patched)) return NormalizePath(bc_patched);
-    }
+    if (!bazaarcore.empty()) return NormalizePath(JoinPath(bazaarcore, "staged/uppsrc"));
 
     // Check global config file
     std::string cfg_file = JoinPath(GetUserConfigDir(), "config.json");
     if (FileExists(cfg_file)) {
         std::string json = ReadTextFile(cfg_file);
-        std::string val = ExtractJsonValue(json, "patched_uppsrc");
-        if (val.empty()) val = ExtractJsonValue(json, "applied_patches");
+        std::string val = ExtractJsonValue(json, "staged_uppsrc");
+        if (val.empty()) val = ExtractJsonValue(json, "staged_uppsrc");
         if (!val.empty()) return NormalizePath(val);
     }
 
     // Default to user cache
-    return NormalizePath(JoinPath(GetUserCacheDir(), "patched-uppsrc"));
+    return NormalizePath(JoinPath(GetUserCacheDir(), "staged/uppsrc"));
 }
 
 std::string ResolveUpstreamPath(const std::string& cli_override, const std::string& repo_root) {

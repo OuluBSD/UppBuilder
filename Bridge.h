@@ -60,7 +60,7 @@ public:
                                   std::vector<std::string>& out_effective_roots,
                                   bool verbose = false);
 
-    // Staged applied-patches directory lifecycle
+    // Staged assembly directory lifecycle (staged/uppsrc)
     // Populates applied_dir with restructured and patched upstream packages
     bool MaterializeAppliedPatches(const std::string& upstream_uppsrc,
                                   const std::string& applied_dir,
@@ -77,12 +77,12 @@ public:
                             bool verbose = false);
 
     // Materializes all standard upstream assemblies into base_bazaarcore_dir:
-    // uppsrc -> patched-uppsrc / applied-patches
-    // reference -> applied-reference
-    // tutorial -> applied-tutorial
-    // examples -> applied-examples
-    // upptst -> applied-upptst
-    // autotest -> applied-autotest
+    // uppsrc -> staged/uppsrc
+    // reference -> staged/reference
+    // tutorial -> staged/tutorial
+    // examples -> staged/examples
+    // upptst -> staged/upptst
+    // autotest -> staged/autotest
     bool MaterializeAllAssemblies(const std::string& upstream_root,
                                  const std::string& base_bazaarcore_dir,
                                  const std::string& patches_dir = "",

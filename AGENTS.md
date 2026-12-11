@@ -14,8 +14,8 @@ UppBootstrap  -->  UppBuilder  -->  BazaarCore  -->  Downstream Repos
 ```
 
 1. **`UppBootstrap`**: Bootstraps the primitive `umk` compiler from pristine C++ source.
-2. **`UppBuilder` (this repo)**: Orchestrates builds, evaluates `.upp` manifests with conditional flags, runs the **3-Pillar Bridge** (Redirects, Overlays, Patches), materializes `patched-uppsrc`, generates dependency/coupling graphs, and manages deterministic output binaries.
-3. **`BazaarCore`**: Supplies the modular foundation assembly (`patched-uppsrc` + `uppsrc/Core/Ext` + Tier 3 packages).
+2. **`UppBuilder` (this repo)**: Orchestrates builds, evaluates `.upp` manifests with conditional flags, runs the **3-Pillar Bridge** (Redirects, Overlays, Patches), materializes `staged/uppsrc`, generates dependency/coupling graphs, and manages deterministic output binaries.
+3. **`BazaarCore`**: Supplies the modular foundation assembly (`staged/uppsrc` + `uppsrc/Core/Ext` + Tier 3 packages).
 4. **Downstream Repos**: Consumes `UppBuilder` for single-command builds with automatic multi-assembly resolution.
 
 ---
@@ -32,7 +32,7 @@ UppBootstrap  -->  UppBuilder  -->  BazaarCore  -->  Downstream Repos
    - All technical binaries are placed into `bin/<CONFIG_KEY>/<target>` (e.g., `bin/CLANG-Blitz-Clang-Debug-Debug_Full-Linux-Mt-Posix-Shared/ManagerSkylark`).
    - User-friendly entrypoints (`bin/<target>` and `bin/<subpath>/<target>`) are created as relative symlinks on POSIX, or copied on Windows when unprivileged.
 4. **Non-Destructive Upstream**:
-   - Upstream `ultimatepp/uppsrc` is never modified directly. Changes are projected via staging overlays or materialized into `BazaarCore/patched-uppsrc`.
+   - Upstream `ultimatepp/uppsrc` is never modified directly. Changes are projected via staging overlays or materialized into `BazaarCore/staged/uppsrc`.
 
 ---
 
@@ -42,7 +42,7 @@ UppBootstrap  -->  UppBuilder  -->  BazaarCore  -->  Downstream Repos
 |-----------|-------|--------------------------------|
 | **CLI & Dispatch** | [`main.cpp`](main.cpp) | Argument parsing, sibling repo auto-discovery, assembly root ordering, exit code orchestration. |
 | **Manifest Parser** | [`UppParser.h`](UppParser.h), [`UppParser.cpp`](UppParser.cpp) | Parses `.upp` packages, extracts flags, files, mainconfigs, and evaluates conditional `uses(FLAG)`. |
-| **3-Pillar Bridge** | [`Bridge.h`](Bridge.h), [`Bridge.cpp`](Bridge.cpp) | Implements Package Redirection (`redirects.json`), File Overlays (`overlays.json`), and Surgical Patches (`patches/`). Materializes `patched-uppsrc` and staging workspaces. |
+| **3-Pillar Bridge** | [`Bridge.h`](Bridge.h), [`Bridge.cpp`](Bridge.cpp) | Implements Package Redirection (`redirects.json`), File Overlays (`overlays.json`), and Surgical Patches (`patches/`). Materializes `staged/uppsrc` and staging workspaces. |
 | **Dependency Graph**| [`DepGraph.h`](DepGraph.h), [`DepGraph.cpp`](DepGraph.cpp) | Builds active package dependency DAGs, detects cycles, topological sorts, and exports to Mermaid, Graphviz DOT, or JSON. |
 | **Header Coupling** | [`HeaderScanner.h`](HeaderScanner.h), [`HeaderScanner.cpp`](HeaderScanner.cpp) | Scans `#include` directives across assemblies, maps headers to packages, identifies undeclared dependencies, and generates coupling markdown reports. |
 | **Flag Auditor** | [`FlagAuditor.h`](file:///home/sblo/OuluBSD/UppBuilder/FlagAuditor.h), [`FlagAuditor.cpp`](file:///home/sblo/OuluBSD/UppBuilder/FlagAuditor.cpp) | Portage-style package flag auditor: scans code flags (`flagFLAG`), compares against `.upp` `acceptflags`, identifies unaccepted code flags, and generates patches. |
@@ -62,14 +62,14 @@ UppBootstrap  -->  UppBuilder  -->  BazaarCore  -->  Downstream Repos
 
 When building a package from any workspace, `UppBuilder` auto-resolves sibling repositories in the following order:
 
-1. **`BazaarCore/patched-uppsrc`**: Patched upstream Core and foundation assemblies.
+1. **`BazaarCore/staged/uppsrc`**: Patched upstream Core and foundation assemblies.
 2. **`BazaarCore/uppsrc`**: Modular packages (`Core/Ext`, `Docking`, `Terminal`, `Manager`, `VirtualGui`...).
 3. **`SuperIntelligence/uppsrc`** (or `SuperIntelligence`): AI/LLM agent packages (`SweAgent`, etc.).
 4. **`CommandCenter/uppsrc`** (or `CommandCenter`): DropTerm and terminal multiplexing.
 5. **Target Repository**: Local roots (`uppsrc`, `upptst`, `src`, `.`).
 6. **Command-Line Overrides**: `--add-root <dir>` / `-a <dir>`.
 
-`--uppsrc-dir <path>` overrides the first assembly root (and patched-root discovery) without changing the `--upstream` source used for patch materialization.
+`--uppsrc-dir <path>` overrides the first assembly root (and staged-root discovery) without changing the `--upstream` source used for patch materialization.
 
 ---
 
@@ -121,11 +121,11 @@ uppbuilder TargetPackage --use "+sqlite +virtualgui"
 
 ### 4. Assembly Patching & Materialization
 ```bash
-# Materialize patched-uppsrc from pristine upstream ultimatepp + patches:
-uppbuilder --apply-patches --upstream ~/upp/uppsrc --applied-patches ../BazaarCore/patched-uppsrc -v
+# Materialize staged/uppsrc from pristine upstream ultimatepp + patches:
+uppbuilder --apply-patches --upstream ~/upp/uppsrc --staged-dir ../BazaarCore/staged/uppsrc -v
 
 # Reverse-diff modified packages into surgical patch files:
-uppbuilder --make-patches --upstream ~/upp/uppsrc --applied-patches ../BazaarCore/patched-uppsrc
+uppbuilder --make-patches --upstream ~/upp/uppsrc --staged-dir ../BazaarCore/staged/uppsrc
 ```
 
 ### 5. Target Profiles & UppOverlay Catalog

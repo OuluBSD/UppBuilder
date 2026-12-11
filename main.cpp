@@ -42,18 +42,18 @@ void PrintUsage(const char* prog) {
     std::cout << "  --patch <file>[@<dir>]        Add surgical patch to apply to staged workspace\n";
     std::cout << "  --patches-file <file.json>    Load patch list from JSON file\n";
     std::cout << "  --staging-dir <dir>           Custom staging directory (default: .uppbuilder/staging)\n\n";
-    std::cout << "Applied-Patches & Restructuring Options:\n";
+    std::cout << "Staged Assembly & Restructuring Options:\n";
     std::cout << "  --bazaarcore <dir>            Path to BazaarCore assembly repository (foundation for other repos)\n";
     std::cout << "  --vfs <dir>                   Path to VFS repository (virtual filesystem & workbench tree template)\n";
     std::cout << "  --softscript <dir>            Path to SoftScript repository (ByteVM, ScriptCommon, etc.)\n";
     std::cout << "  --uppgeometry <dir>           Path to UppGeometry repository (Geometry, Draw/Extensions, etc.)\n";
-    std::cout << "  --apply-patches               Materialize applied-patches with restructuring & apply patches\n";
-    std::cout << "  --make-patches                Reverse-diff applied-patches against upstream into patches/\n";
+    std::cout << "  --apply-patches               Materialize staged assembly with restructuring & apply patches\n";
+    std::cout << "  --make-patches                Reverse-diff staged assembly against upstream into patches/\n";
     std::cout << "  materialize [all|asm]         Materialize upstream assemblies (uppsrc, reference, tutorial, examples, upptst, autotest)\n";
-    std::cout << "  --materialize-all             Materialize all upstream assemblies into applied-*/\n";
+    std::cout << "  --materialize-all             Materialize all upstream assemblies into staged/*/\n";
     std::cout << "  upstream-diff [pkg]           Audit surgical patches against upstream U++ repository\n";
-    std::cout << "  --applied-patches <dir>       Path to applied-patches directory (default: applied-patches)\n";
-    std::cout << "  --uppsrc-dir <dir>            Select first U++ assembly root (overrides patched-root discovery)\n";
+    std::cout << "  --staged-dir <dir>           Path to the staged uppsrc assembly (default: staged/uppsrc)\n";
+    std::cout << "  --uppsrc-dir <dir>            Select first U++ assembly root (overrides staged-root discovery)\n";
     std::cout << "  --upstream <dir>              Path to pristine upstream ultimatepp/uppsrc\n";
     std::cout << "  --patches-dir <dir>           Path to patches directory (default: patches)\n\n";
     std::cout << "Inspection & Graph Analysis:\n";
@@ -194,7 +194,7 @@ int main(int argc, char* argv[]) {
     std::string vdb_diff_p1, vdb_diff_p2;
 
     std::string staging_dir = ".uppbuilder/staging";
-    std::string applied_patches_dir;
+    std::string staged_dir_arg;
     std::string patches_dir = "patches";
     std::string custom_uppsrc_dir;
     std::string upstream_dir;
@@ -250,8 +250,8 @@ int main(int argc, char* argv[]) {
             custom_umk = argv[++i];
         } else if (arg == "--staging-dir" && i + 1 < argc) {
             staging_dir = argv[++i];
-        } else if ((arg == "--applied-patches" || arg == "--patched-dir") && i + 1 < argc) {
-            applied_patches_dir = argv[++i];
+        } else if ((arg == "--staged-dir") && i + 1 < argc) {
+            staged_dir_arg = argv[++i];
         } else if (arg == "--uppsrc-dir") {
             if (i + 1 >= argc || argv[i + 1][0] == '-') {
                 std::cerr << "Error: --uppsrc-dir requires an existing assembly directory.\n";
@@ -862,7 +862,7 @@ int main(int argc, char* argv[]) {
     }
 
     std::string upstream_dir_resolved = ResolveUpstreamPath(upstream_dir, base_for_patches);
-    std::string full_applied = ResolvePatchedUppsrcPath(applied_patches_dir, base_for_patches);
+    std::string full_staged = ResolvePatchedUppsrcPath(staged_dir_arg, base_for_patches);
     std::string selected_uppsrc_dir;
     if (!custom_uppsrc_dir.empty()) {
         selected_uppsrc_dir = NormalizePath(custom_uppsrc_dir);
@@ -887,7 +887,7 @@ int main(int argc, char* argv[]) {
             std::cerr << "Error: Upstream U++ uppsrc not found (expected ~/upp/uppsrc). Specify with --upstream <path>\n";
             return 1;
         }
-        if (!bridge.AuditUpstreamPatches(upstream_dir_resolved, full_applied, full_patches, upstream_diff_pkg, verbose)) {
+        if (!bridge.AuditUpstreamPatches(upstream_dir_resolved, full_staged, full_patches, upstream_diff_pkg, verbose)) {
             return 1;
         }
         return 0;
@@ -913,7 +913,7 @@ int main(int argc, char* argv[]) {
             }
         } else {
             std::string src_asm = (materialize_target == "uppsrc") ? upstream_dir_resolved : JoinPath(upstream_root, materialize_target);
-            std::string dst_asm = (materialize_target == "uppsrc") ? full_applied : JoinPath(base_for_patches, "applied-" + materialize_target);
+            std::string dst_asm = (materialize_target == "uppsrc") ? full_staged : JoinPath(base_for_patches, "staged/" + materialize_target);
             if (!bridge.MaterializeAssembly(src_asm, dst_asm, full_patches, true, verbose)) {
                 return 1;
             }
@@ -927,7 +927,7 @@ int main(int argc, char* argv[]) {
             std::cerr << "Error: Upstream U++ uppsrc not found (expected ~/upp/uppsrc). Specify with --upstream <path>\n";
             return 1;
         }
-        if (!bridge.GeneratePatches(upstream_dir_resolved, full_applied, full_patches, verbose)) {
+        if (!bridge.GeneratePatches(upstream_dir_resolved, full_staged, full_patches, verbose)) {
             return 1;
         }
         return 0;
@@ -939,16 +939,16 @@ int main(int argc, char* argv[]) {
             std::cerr << "Error: Upstream U++ uppsrc not found (expected ~/upp/uppsrc). Specify with --upstream <path>\n";
             return 1;
         }
-        if (!bridge.MaterializeAppliedPatches(upstream_dir_resolved, full_applied, full_patches, true, verbose)) {
+        if (!bridge.MaterializeAppliedPatches(upstream_dir_resolved, full_staged, full_patches, true, verbose)) {
             return 1;
         }
         if (target_pkg.empty()) return 0;
     }
 
-    // Auto-materialize patched-uppsrc if missing and upstream is available
-    if (custom_uppsrc_dir.empty() && !DirectoryExists(full_applied) && !upstream_dir_resolved.empty()) {
-        if (verbose) std::cout << "Notice: patched assembly not found at " << full_applied << ". Materializing...\n";
-        bridge.MaterializeAppliedPatches(upstream_dir_resolved, full_applied, full_patches, false, verbose);
+    // Auto-materialize staged/uppsrc if missing and upstream is available
+    if (custom_uppsrc_dir.empty() && !DirectoryExists(full_staged) && !upstream_dir_resolved.empty()) {
+        if (verbose) std::cout << "Notice: staged assembly not found at " << full_staged << ". Materializing...\n";
+        bridge.MaterializeAppliedPatches(upstream_dir_resolved, full_staged, full_patches, false, verbose);
     }
 
     // Check if target package references an upstream assembly (examples/, reference/, tutorial/, upptst/, autotest/)
@@ -957,13 +957,13 @@ int main(int argc, char* argv[]) {
     if (first_slash != std::string::npos) {
         std::string prefix = target_pkg.substr(0, first_slash);
         if (prefix == "examples" || prefix == "reference" || prefix == "tutorial" || prefix == "upptst" || prefix == "autotest") {
-            std::string applied_asm_name = "applied-" + prefix;
-            extra_upstream_asm_dir = JoinPath(base_for_patches, applied_asm_name);
+            std::string staged_asm_name = "staged/" + prefix;
+            extra_upstream_asm_dir = JoinPath(base_for_patches, staged_asm_name);
             if (!DirectoryExists(extra_upstream_asm_dir) && !upstream_dir_resolved.empty()) {
                 std::string upstream_root = GetParentDir(upstream_dir_resolved);
                 std::string src_asm = JoinPath(upstream_root, prefix);
                 if (DirectoryExists(src_asm)) {
-                    std::cout << "Notice: " << applied_asm_name << " assembly not found at " << extra_upstream_asm_dir << ". Materializing...\n";
+                    std::cout << "Notice: " << staged_asm_name << " assembly not found at " << extra_upstream_asm_dir << ". Materializing...\n";
                     bridge.MaterializeAssembly(src_asm, extra_upstream_asm_dir, full_patches, false, verbose);
                 }
             }
@@ -977,7 +977,7 @@ int main(int argc, char* argv[]) {
     // 3. Current repository roots (uppsrc, upptst, src, root)
     // 4. Any extra roots passed via -a / --add-root
     std::vector<std::string> assembly_roots;
-    const std::string& primary_uppsrc = custom_uppsrc_dir.empty() ? full_applied : selected_uppsrc_dir;
+    const std::string& primary_uppsrc = custom_uppsrc_dir.empty() ? full_staged : selected_uppsrc_dir;
     if (DirectoryExists(primary_uppsrc)) {
         assembly_roots.push_back(primary_uppsrc);
     }

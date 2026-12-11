@@ -25,8 +25,8 @@ BridgeEngine::BridgeEngine() {
     AddRedirect("CtrlLib", "Ctrl/Lib");
 
     // Package Restructuring Rules:
-    // Upstream CtrlCore -> applied-patches/Ctrl/Core (manifest Core.upp)
-    // Upstream CtrlLib  -> applied-patches/Ctrl/Lib  (manifest Lib.upp)
+    // Upstream CtrlCore -> staged/uppsrc/Ctrl/Core (manifest Core.upp)
+    // Upstream CtrlLib  -> staged/uppsrc/Ctrl/Lib  (manifest Lib.upp)
     AddRestructureRule("CtrlCore", "Ctrl/Core", "Core.upp", "CtrlCore.patch");
     AddRestructureRule("CtrlLib", "Ctrl/Lib", "Lib.upp", "CtrlLib.patch");
 }
@@ -551,7 +551,7 @@ bool BridgeEngine::MaterializeAppliedPatches(const std::string& upstream_uppsrc,
     }
 
     if (verbose) {
-        std::cout << "==> UppBuilder: Staging patched-uppsrc assembly in " << applied_dir << "\n";
+        std::cout << "==> UppBuilder: Staging staged/uppsrc assembly in " << applied_dir << "\n";
     }
     RealizeDirectory(applied_dir);
 
@@ -720,30 +720,23 @@ bool BridgeEngine::MaterializeAllAssemblies(const std::string& upstream_root,
 
     std::cout << "==> UppBuilder: Materializing all upstream assemblies into " << base_bazaarcore_dir << "...\n";
 
-    // 1. uppsrc -> patched-uppsrc & applied-patches
+    // 1. uppsrc -> staged/uppsrc
     std::string upstream_uppsrc = JoinPath(upstream_root, "uppsrc");
-    std::string patched_uppsrc = JoinPath(base_bazaarcore_dir, "patched-uppsrc");
-    std::string applied_patches = JoinPath(base_bazaarcore_dir, "applied-patches");
+    std::string staged_uppsrc = JoinPath(base_bazaarcore_dir, "staged/uppsrc");
     std::string full_patches = patches_dir.empty() ? JoinPath(base_bazaarcore_dir, "patches") : patches_dir;
 
     if (DirectoryExists(upstream_uppsrc)) {
-        std::cout << "  * Materializing assembly: uppsrc -> patched-uppsrc\n";
-        MaterializeAppliedPatches(upstream_uppsrc, patched_uppsrc, full_patches, force, verbose);
-        // Ensure applied-patches is in sync
-        if (patched_uppsrc != applied_patches) {
-            std::cout << "  * Syncing assembly: patched-uppsrc -> applied-patches\n";
-            if (DirectoryExists(applied_patches) && force) RemoveDirectoryRecursive(applied_patches);
-            if (!DirectoryExists(applied_patches)) CopyDirectoryRecursive(patched_uppsrc, applied_patches);
-        }
+        std::cout << "  * Materializing assembly: uppsrc -> staged/uppsrc\n";
+        MaterializeAppliedPatches(upstream_uppsrc, staged_uppsrc, full_patches, force, verbose);
     }
 
     // 2. Other assemblies: reference, tutorial, examples, upptst, autotest
     std::vector<std::string> assemblies = { "reference", "tutorial", "examples", "upptst", "autotest" };
     for (const auto& asm_name : assemblies) {
         std::string src_dir = JoinPath(upstream_root, asm_name);
-        std::string dst_dir = JoinPath(base_bazaarcore_dir, "applied-" + asm_name);
+        std::string dst_dir = JoinPath(base_bazaarcore_dir, "staged/" + asm_name);
         if (DirectoryExists(src_dir)) {
-            std::cout << "  * Materializing assembly: " << asm_name << " -> applied-" << asm_name << "\n";
+            std::cout << "  * Materializing assembly: " << asm_name << " -> staged/" << asm_name << "\n";
             MaterializeAssembly(src_dir, dst_dir, full_patches, force, verbose);
         }
     }
@@ -779,7 +772,7 @@ bool BridgeEngine::GeneratePatches(const std::string& upstream_uppsrc,
         return false;
     }
     if (!DirectoryExists(applied_dir)) {
-        std::cerr << "Error: applied-patches directory not found: " << applied_dir << "\n";
+        std::cerr << "Error: staged assembly directory not found: " << applied_dir << "\n";
         return false;
     }
 
@@ -965,7 +958,7 @@ bool BridgeEngine::AuditUpstreamPatches(const std::string& upstream_uppsrc,
 
         std::string diff_stat = "+" + std::to_string(lines_added) + " / -" + std::to_string(lines_removed);
 
-        // Check if applied dir matches
+        // Check if staged dir matches
         std::string cleanliness = "Clean";
         std::string status = "100% OK";
 

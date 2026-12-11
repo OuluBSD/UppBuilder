@@ -12,7 +12,7 @@ UppBootstrap  <--  AdvancedBuilder (UppBuilder)  <--  BazaarCore  <--  IDE (DevE
 ```
 1. **`UppBootstrap`**: Zero-dependency toolchain bootstrap (`umk` compiler & build methods).
 2. **`AdvancedBuilder` (`UppBuilder`)** (this repo): Standalone meta-builder with 3-pillar bridge, multi-assembly chaining, deterministic config keys.
-3. **`BazaarCore`**: Foundation assembly (`patched-uppsrc`), single amalgamated `Core/Ext`, and Tier 3 packages (`Docking`, `Terminal`, `Manager`...).
+3. **`BazaarCore`**: Foundation assembly (`staged/uppsrc`), single amalgamated `Core/Ext`, and Tier 3 packages (`Docking`, `Terminal`, `Manager`...).
 4. **`IDE` (`DevEnv`)**: Modular developer environment application built on top of `BazaarCore` via `UppBuilder`.
 
 ---
@@ -76,15 +76,15 @@ Applies unified diffs to the staged workspace with automatic conflict detection 
 ```
 
 ### Select the U++ Assembly Root
-By default, UppBuilder discovers `patched-uppsrc`. Select pristine upstream or another assembly explicitly with `--uppsrc-dir`; this path becomes the first package-search root and is never used as a patch output directory:
+By default, UppBuilder discovers `staged/uppsrc`. Select pristine upstream or another assembly explicitly with `--uppsrc-dir`; this path becomes the first package-search root and is never used as a patch output directory:
 ```bash
 # Build against pristine upstream Core, then the normal BazaarCore package roots
 ./bin/UppBuilder --uppsrc-dir ~/upp/uppsrc Manager --bazaarcore /home/sblo/OuluBSD/BazaarCore
 
 # Explicitly select BazaarCore's patched assembly
-./bin/UppBuilder --uppsrc-dir /home/sblo/OuluBSD/BazaarCore/patched-uppsrc Manager --bazaarcore /home/sblo/OuluBSD/BazaarCore
+./bin/UppBuilder --uppsrc-dir /home/sblo/OuluBSD/BazaarCore/staged/uppsrc Manager --bazaarcore /home/sblo/OuluBSD/BazaarCore
 ```
-`--uppsrc-dir` overrides `UPP_PATCHED_UPPSRC` and automatic patched-root discovery. `--upstream` remains separate: it selects the source used by patch materialization.
+`--uppsrc-dir` overrides `UPP_STAGED_UPPSRC` and automatic staged-root discovery. `--upstream` remains separate: it selects the source used by patch materialization.
 
 ---
 

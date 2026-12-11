@@ -231,7 +231,7 @@ std::string WatchEngine::InferTestAtom(const std::string& path) {
     // Assembly matching
     for (const char* prefix : {"autotest", "upptst", "reference", "tutorial", "examples"}) {
         std::string p_str = prefix;
-        size_t p = norm.find("/applied-" + p_str + "/");
+        size_t p = norm.find("/staged/" + p_str + "/");
         if (p == std::string::npos) p = norm.find("/" + p_str + "/");
         if (p != std::string::npos) {
             size_t start = norm.find('/', p + 1);

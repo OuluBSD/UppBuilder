@@ -598,31 +598,31 @@ bool EmergeEngine::RunTests(const std::vector<std::string>& atoms,
                 target_atoms.push_back(pkg.category + "/" + pkg.package_name);
             }
         } else if (a == "@autotest") {
-            std::string autotest_dir = JoinPath(bc, "applied-autotest");
+            std::string autotest_dir = JoinPath(bc, "staged/autotest");
             auto pkgs = DiscoverAssemblyPackages(autotest_dir);
             for (const auto& p : pkgs) {
                 target_atoms.push_back("autotest/" + p);
             }
         } else if (a == "@upptst") {
-            std::string upptst_dir = JoinPath(bc, "applied-upptst");
+            std::string upptst_dir = JoinPath(bc, "staged/upptst");
             auto pkgs = DiscoverAssemblyPackages(upptst_dir);
             for (const auto& p : pkgs) {
                 target_atoms.push_back("upptst/" + p);
             }
         } else if (a == "@reference") {
-            std::string ref_dir = JoinPath(bc, "applied-reference");
+            std::string ref_dir = JoinPath(bc, "staged/reference");
             auto pkgs = DiscoverAssemblyPackages(ref_dir);
             for (const auto& p : pkgs) {
                 target_atoms.push_back("reference/" + p);
             }
         } else if (a == "@tutorial") {
-            std::string tut_dir = JoinPath(bc, "applied-tutorial");
+            std::string tut_dir = JoinPath(bc, "staged/tutorial");
             auto pkgs = DiscoverAssemblyPackages(tut_dir);
             for (const auto& p : pkgs) {
                 target_atoms.push_back("tutorial/" + p);
             }
         } else if (a == "@examples") {
-            std::string ex_dir = JoinPath(bc, "applied-examples");
+            std::string ex_dir = JoinPath(bc, "staged/examples");
             auto pkgs = DiscoverAssemblyPackages(ex_dir);
             for (const auto& p : pkgs) {
                 target_atoms.push_back("examples/" + p);
