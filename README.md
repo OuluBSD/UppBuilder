@@ -1,5 +1,7 @@
 # UppBuilder
 
+> Part of the OuluBSD U++ ecosystem. For an overview of all repositories and how they depend on each other, see [OuluBSD/Map](https://github.com/OuluBSD/Map).
+
 **UppBuilder** is an advanced meta-builder and `umk` driver for the [Ultimate++ (U++)](https://www.ultimatepp.org/) ecosystem, developed under [OuluBSD](https://github.com/OuluBSD).
 
 It provides the **3-Pillar Bridge** to enable modular package development, non-destructive file overlays, and surgical upstream patching, alongside deep dependency analysis and header coupling inspection.
