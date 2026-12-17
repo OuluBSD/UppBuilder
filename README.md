@@ -88,6 +88,26 @@ By default, UppBuilder discovers `staged/uppsrc`. Select pristine upstream or an
 ```
 `--uppsrc-dir` overrides `UPP_STAGED_UPPSRC` and automatic staged-root discovery. `--upstream` remains separate: it selects the source used by patch materialization.
 
+### Explicit Roots and Package Resolution Order
+Long options accept both `--name value` and `--name=value`. Before this rule, the `=` form was silently ignored.
+
+For package lookup, roots are searched in this order, and the first root that contains the package wins:
+
+1. Explicit worktree/source roots given on the command line: `--uppsrc-dir`, `--bazaarcore` (its `uppsrc/`), `--superintelligence`, `--vfs` (its `uppsrc/`). Each supplies only the packages it actually contains.
+2. The staged foundation (`staged/uppsrc`, from `--uppsrc-dir` or discovery). It remains a fallback when an explicit `--uppsrc-dir` is given, so packages the explicit root lacks (e.g. `Core`, `Ctrl/Lib`, `Core/SSL`) still resolve.
+3. The remaining configured roots, in their existing order.
+
+A package is matched by its directory path relative to a root (`Core/Ext` matches `<root>/Core/Ext/Ext.upp`). A bare-name match such as `Core` no longer accepts `Vfs/Core/Core.upp`.
+
+Global config defaults (`~/.config/uppbuilder/config.json`) are not changed by this rule; use the explicit flags for a worktree-first build. Acceptance check, from a worktree checkout. Set the three roots first (placeholders; use your checkout paths):
+```bash
+export SI=/path/to/SuperIntelligence-merge   # SI worktree root (uses uppsrc/)
+export BC=/path/to/BazaarCore                # BazaarCore worktree root
+export VFS=/path/to/VFS                      # VFS worktree root
+uppbuilder --uppsrc-dir=$SI/uppsrc --bazaarcore=$BC --vfs=$VFS --dump-deps examples/Playground
+```
+Expected: `NOT FOUND` count is 0. `Core/Ext`, `Core/MetaTraits`, `Core/ProcessUtil` and `Core/DataStructures` resolve to `$BC/uppsrc`; `Core`, `Draw`, `Ctrl/*` and `Core/SSL` resolve to the staged foundation; `Vfs/*` resolve to `$VFS/uppsrc`; `SuperIntelligence/*` resolve to `$SI/uppsrc`. Circular-dependency notices can still appear when the chosen roots disagree about a package's `uses` (currently `Core` in staged uses `Core/Ext`, while the worktree `Core/Ext` uses `Core`). That is a repository-content decision, not a lookup error.
+
 ---
 
 ## 🔍 Inspection & Dependency Tools

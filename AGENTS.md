@@ -71,6 +71,19 @@ When building a package from any workspace, `UppBuilder` auto-resolves sibling r
 5. **Target Repository**: Local roots (`uppsrc`, `upptst`, `src`, `.`).
 6. **Command-Line Overrides**: `--add-root <dir>` / `-a <dir>`.
 
+**Explicit-root rule (UppBuilder/1/1):** CLI worktree roots (`--uppsrc-dir`, `--bazaarcore`, `--superintelligence`, `--vfs`) are searched before the list above. A root supplies only the packages it actually contains; unresolved packages fall through to the next root, and the staged foundation stays as fallback when `--uppsrc-dir` is given. Bare names match only a package directly under a root (`Core` never resolves to `Vfs/Core/Core.upp`). `--flag=value` and `--flag value` are equivalent. Global config defaults are unchanged.
+
+Acceptance check (zero `NOT FOUND`), from `SuperIntelligence-merge`. Set the three roots first (the values below are placeholders; use your checkout paths):
+```bash
+export SI=/path/to/SuperIntelligence-merge   # SI worktree root (uses uppsrc/)
+export BC=/path/to/BazaarCore                # BazaarCore worktree root
+export VFS=/path/to/VFS                      # VFS worktree root
+for p in SuperIntelligence/Ctrl Core/SSL Ctrl/Lib Vfs/Core; do
+  uppbuilder --uppsrc-dir=$SI/uppsrc --bazaarcore=$BC --vfs=$VFS --dump-deps $p | grep -c 'NOT FOUND'
+done   # each must print 0
+```
+Circular-dependency notices are a repository-content issue (currently `Core/Ext <-> Core`, and `Draw <-> plugin/png`), not a lookup failure.
+
 `--uppsrc-dir <path>` overrides the first assembly root (and staged-root discovery) without changing the `--upstream` source used for patch materialization.
 
 ---

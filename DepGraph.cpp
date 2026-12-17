@@ -42,16 +42,17 @@ std::string DependencyGraph::FindPackagePath(const std::string& pkg_name) const 
         for (const auto& f : found) {
             std::string fn = GetFileName(f);
             if (fn == target_upp) {
-                // Ensure subpath matches if norm contains slashes
+                // Only accept a package whose directory path relative to this root equals the
+                // requested name. A bare substring or title match let e.g. Vfs/Core/Core.upp
+                // shadow the real Core package (name collision).
                 std::string abs_f = GetAbsolutePath(f);
-                std::string parent_dir = GetFileTitle(GetParentDir(abs_f));
-                if (norm.find('/') != std::string::npos) {
-                    if (abs_f.find(norm) != std::string::npos) {
-                        return abs_f;
-                    }
-                } else if (parent_dir == norm || GetFileTitle(fn) == norm) {
-                    return abs_f;
+                std::string abs_root = GetAbsolutePath(root);
+                std::string rel_dir = GetParentDir(abs_f);
+                if (rel_dir.size() > abs_root.size() && rel_dir.compare(0, abs_root.size(), abs_root) == 0) {
+                    rel_dir = rel_dir.substr(abs_root.size() + 1);
                 }
+                for (char& c : rel_dir) if (c == '\\') c = '/';
+                if (rel_dir == norm) return abs_f;
             }
         }
     }

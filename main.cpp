@@ -216,6 +216,38 @@ int main(int argc, char* argv[]) {
 
     BridgeEngine bridge;
 
+    // Accept "--name=value" for value-taking long options by splitting it into
+    // "--name" "value". Previously the "=" form was silently ignored, so
+    // --uppsrc-dir=/--bazaarcore=/--vfs= had no effect.
+    static const std::set<std::string> kValueOptions = {
+        "--uppsrc-dir", "--bazaarcore", "--vfs", "--superintelligence", "--softscript",
+        "--uppgeometry", "--commandcenter", "--commandbridge", "--ai", "--artificialintelligence",
+        "--artificalintelligence", "--staged-dir", "--staging-dir", "--upstream", "--patches-dir",
+        "--patches-file", "--policy-dir", "--overlay-dir", "--overlays-file", "--umk", "--output",
+        "--redirect", "--redirects-file", "--dump-deps", "--graph", "--jobs", "--mainconf",
+        "--method", "--profile", "--use", "--patch", "--overlay", "--report-headers",
+        "--list-mainconfigs", "--resolve-virtual", "--overlay-info"
+    };
+    static std::vector<std::string> normalized_args_store;
+    static std::vector<char*> normalized_argv;
+    normalized_args_store.clear();
+    normalized_args_store.push_back(argv[0]);
+    for (int k = 1; k < argc; ++k) {
+        std::string a = argv[k];
+        size_t eq = a.find('=');
+        if (a.size() > 2 && a.compare(0, 2, "--") == 0 && eq != std::string::npos &&
+            kValueOptions.count(a.substr(0, eq))) {
+            normalized_args_store.push_back(a.substr(0, eq));
+            normalized_args_store.push_back(a.substr(eq + 1));
+        } else {
+            normalized_args_store.push_back(a);
+        }
+    }
+    for (auto& a : normalized_args_store) normalized_argv.push_back(&a[0]);
+    normalized_argv.push_back(nullptr);
+    argv = normalized_argv.data();
+    argc = (int)normalized_args_store.size();
+
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
@@ -981,6 +1013,12 @@ int main(int argc, char* argv[]) {
     if (DirectoryExists(primary_uppsrc)) {
         assembly_roots.push_back(primary_uppsrc);
     }
+    // An explicit --uppsrc-dir replaces the primary root but must not drop the staged
+    // foundation: packages the explicit root lacks (Core, Ctrl/Lib, Core/SSL ...) fall through to it.
+    if (!custom_uppsrc_dir.empty() && DirectoryExists(full_staged) &&
+        NormalizePath(full_staged) != NormalizePath(primary_uppsrc)) {
+        assembly_roots.push_back(full_staged);
+    }
     if (!extra_upstream_asm_dir.empty() && DirectoryExists(extra_upstream_asm_dir)) {
         assembly_roots.push_back(extra_upstream_asm_dir);
     }
@@ -1075,6 +1113,25 @@ int main(int argc, char* argv[]) {
         }
     }
     for (const auto& er : extra_roots) assembly_roots.push_back(er);
+    // Policy (UppBuilder/1/1): explicit worktree/source roots given on the CLI are searched
+    // before staged/default roots. A root still only supplies packages it actually contains;
+    // packages it lacks fall through to the next root. Order among the rest is unchanged.
+    {
+        std::vector<std::string> explicit_prefixes;
+        for (const std::string* c : {&custom_uppsrc_dir, &custom_bazaarcore, &custom_superintelligence, &custom_vfs}) {
+            if (!c->empty()) explicit_prefixes.push_back(NormalizePath(*c));
+        }
+        auto is_explicit = [&](const std::string& r) {
+            for (const auto& p : explicit_prefixes) {
+                if (r == p || r.compare(0, p.size() + 1, p + "/") == 0) return true;
+            }
+            return false;
+        };
+        std::vector<std::string> ordered;
+        for (const auto& r : assembly_roots) if (is_explicit(r)) ordered.push_back(r);
+        for (const auto& r : assembly_roots) if (!is_explicit(r)) ordered.push_back(r);
+        assembly_roots = ordered;
+    }
 
     UmkDriver umk_driver;
 
