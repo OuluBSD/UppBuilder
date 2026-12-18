@@ -980,7 +980,9 @@ int main(int argc, char* argv[]) {
     // Auto-materialize staged/uppsrc if missing and upstream is available
     if (custom_uppsrc_dir.empty() && !DirectoryExists(full_staged) && !upstream_dir_resolved.empty()) {
         if (verbose) std::cout << "Notice: staged assembly not found at " << full_staged << ". Materializing...\n";
-        bridge.MaterializeAppliedPatches(upstream_dir_resolved, full_staged, full_patches, false, verbose);
+        if (!bridge.MaterializeAppliedPatches(upstream_dir_resolved, full_staged, full_patches, false, verbose)) {
+            return 1;
+        }
     }
 
     // Check if target package references an upstream assembly (examples/, reference/, tutorial/, upptst/, autotest/)
@@ -996,7 +998,9 @@ int main(int argc, char* argv[]) {
                 std::string src_asm = JoinPath(upstream_root, prefix);
                 if (DirectoryExists(src_asm)) {
                     std::cout << "Notice: " << staged_asm_name << " assembly not found at " << extra_upstream_asm_dir << ". Materializing...\n";
-                    bridge.MaterializeAssembly(src_asm, extra_upstream_asm_dir, full_patches, false, verbose);
+                    if (!bridge.MaterializeAssembly(src_asm, extra_upstream_asm_dir, full_patches, false, verbose)) {
+                        return 1;
+                    }
                 }
             }
             target_pkg = target_pkg.substr(first_slash + 1);

@@ -1,0 +1,10 @@
+diff -uNr -x '*.o' -x '*.a' -x '*.obj' GLDraw_a/GLDraw.h GLDraw_b/GLDraw.h
+--- a/GLDraw.h	2026-10-31 17:16:38.861507700 +0200
++++ b/GLDraw.h	2026-11-09 21:19:49.637217221 +0200
+@@ -21,1 +21,5 @@
+-#include <GL/gl.h>
++#if defined(__APPLE__)
++#include <OpenGL/gl.h>
++#else
++#include <GL/gl.h>
++#endif

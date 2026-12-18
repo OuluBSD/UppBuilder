@@ -174,6 +174,13 @@ bool BridgeEngine::PlatformMatches(const std::vector<std::string>& platforms) co
     return false;
 }
 
+// Native unified-diff applier. ApplySinglePatch uses it only after git apply has
+// rejected a patch, and it is deliberately strict: a patch applies only when
+// every hunk matches exactly where its header says (allowing for lines added or
+// removed by earlier hunks of the same file) and every added line uses the line
+// ending of the file it lands in. Anything else returns false. Output is
+// buffered and written only after the whole patch applies, so a failed patch
+// never leaves a partially patched tree behind.
 static bool ApplyUnifiedDiffNative(const std::string& patch_path, const std::string& target_dir, int strip, bool verbose) {
     std::string patch_text = ReadTextFile(patch_path);
     if (patch_text.empty()) return false;
@@ -181,66 +188,59 @@ static bool ApplyUnifiedDiffNative(const std::string& patch_path, const std::str
     std::vector<std::string> lines = Split(patch_text, '\n');
     std::string current_rel_target;
     std::vector<std::string> target_lines;
+    bool target_crlf = false;
+    int line_offset = 0; // lines added minus removed by earlier hunks of the current file
     bool in_hunk = false;
+    int hunk_old_start = 0, hunk_old_count = 1, hunk_old_left = 0, hunk_new_left = 0;
     std::vector<std::string> hunk_remove;
-    std::vector<std::string> hunk_add;
+    std::vector<std::string> hunk_add; // raw text; a trailing '\r' means the patch line used CRLF
     std::vector<std::string> hunk_context_before;
     std::vector<std::string> hunk_context_after;
-    int hunk_old_start = 0;
+    std::vector<std::pair<std::string, std::string>> results; // full target path -> new content
+
+    auto strip_cr = [](std::string s) {
+        if (!s.empty() && s.back() == '\r') s.pop_back();
+        return s;
+    };
 
     auto flush_hunk = [&]() -> bool {
-        if (!in_hunk || current_rel_target.empty()) return true;
+        if (!in_hunk) return true;
+        if (current_rel_target.empty()) return false;
 
         std::vector<std::string> to_match = hunk_context_before;
         for (const auto& r : hunk_remove) to_match.push_back(r);
         for (const auto& a : hunk_context_after) to_match.push_back(a);
 
-        int match_idx = -1;
-
-        auto check_at = [&](int idx) -> bool {
-            if (idx < 0 || idx + (int)to_match.size() > (int)target_lines.size()) return false;
-            for (size_t i = 0; i < to_match.size(); ++i) {
-                std::string l1 = target_lines[idx + i];
-                if (!l1.empty() && l1.back() == '\r') l1.pop_back();
-                std::string l2 = to_match[i];
-                if (!l2.empty() && l2.back() == '\r') l2.pop_back();
-                if (l1 != l2) return false;
-            }
-            return true;
-        };
-
-        if (check_at(hunk_old_start - 1)) {
-            match_idx = hunk_old_start - 1;
-        } else {
-            for (int i = 0; i <= (int)target_lines.size() - (int)to_match.size(); ++i) {
-                if (check_at(i)) {
-                    match_idx = i;
-                    break;
-                }
-            }
+        int expected = (hunk_old_count == 0 ? hunk_old_start : hunk_old_start - 1) + line_offset;
+        bool matches = expected >= 0 && expected + (int)to_match.size() <= (int)target_lines.size();
+        for (size_t i = 0; matches && i < to_match.size(); ++i) {
+            if (strip_cr(target_lines[expected + i]) != strip_cr(to_match[i])) matches = false;
         }
-
-        if (match_idx == -1) {
-            if (verbose) std::cerr << "Native patch: hunk failed to match in " << current_rel_target << "\n";
+        if (!matches) {
+            std::cerr << "Native patch: hunk does not match at line " << (expected + 1) << " of " << current_rel_target << "\n";
             return false;
         }
 
-        int replace_start = match_idx + (int)hunk_context_before.size();
+        for (const auto& add : hunk_add) {
+            bool add_crlf = !add.empty() && add.back() == '\r';
+            if (add_crlf != target_crlf) {
+                std::cerr << "Native patch: added line ending does not match the " << (target_crlf ? "CRLF" : "LF")
+                          << " convention of " << current_rel_target << "\n";
+                return false;
+            }
+        }
+
+        int replace_start = expected + (int)hunk_context_before.size();
         int replace_count = (int)hunk_remove.size();
 
         std::vector<std::string> new_target_lines;
         new_target_lines.reserve(target_lines.size() + hunk_add.size());
-        for (int i = 0; i < replace_start; ++i) {
-            new_target_lines.push_back(target_lines[i]);
-        }
-        for (const auto& add_line : hunk_add) {
-            new_target_lines.push_back(add_line);
-        }
-        for (size_t i = replace_start + replace_count; i < target_lines.size(); ++i) {
-            new_target_lines.push_back(target_lines[i]);
-        }
+        for (int i = 0; i < replace_start; ++i) new_target_lines.push_back(target_lines[i]);
+        for (const auto& add_line : hunk_add) new_target_lines.push_back(add_line);
+        for (size_t i = replace_start + replace_count; i < target_lines.size(); ++i) new_target_lines.push_back(target_lines[i]);
         target_lines = std::move(new_target_lines);
 
+        line_offset += (int)hunk_add.size() - replace_count;
         in_hunk = false;
         hunk_remove.clear();
         hunk_add.clear();
@@ -250,26 +250,59 @@ static bool ApplyUnifiedDiffNative(const std::string& patch_path, const std::str
     };
 
     auto save_current_file = [&]() -> bool {
-        if (!current_rel_target.empty()) {
-            if (!flush_hunk()) return false;
-            std::string full_target = JoinPath(target_dir, current_rel_target);
-            std::string content;
-            for (size_t i = 0; i < target_lines.size(); ++i) {
-                content += target_lines[i] + "\n";
-            }
-            if (!WriteTextFile(full_target, content)) return false;
-            if (verbose) std::cout << "Native patch: applied patch to " << full_target << "\n";
-            current_rel_target.clear();
-            target_lines.clear();
-        }
+        if (current_rel_target.empty()) return true;
+        if (!flush_hunk()) return false;
+        std::string content;
+        for (const auto& l : target_lines) content += l + "\n";
+        results.emplace_back(JoinPath(target_dir, current_rel_target), content);
+        current_rel_target.clear();
+        target_lines.clear();
         return true;
     };
 
-    for (const auto& line_raw : lines) {
-        std::string line = line_raw;
-        if (!line.empty() && line.back() == '\r') line.pop_back();
+    // Parses one "start[,count]" range that begins at s[pos].
+    auto parse_range = [](const std::string& s, size_t pos, int& start, int& count) {
+        start = std::atoi(s.c_str() + pos);
+        count = 1;
+        size_t comma = s.find(',', pos);
+        size_t space = s.find(' ', pos);
+        if (comma != std::string::npos && (space == std::string::npos || comma < space)) {
+            count = std::atoi(s.c_str() + comma + 1);
+        }
+    };
 
-        if (StartsWith(line, "+++ ")) {
+    for (const auto& line_raw : lines) {
+        std::string line = strip_cr(line_raw);
+
+        if (in_hunk) {
+            if (line.size() > 0 && line[0] == '\\') continue; // "\ No newline at end of file"
+            char c = line.empty() ? ' ' : line[0];
+            if (c == ' ') {
+                if (hunk_remove.empty() && hunk_add.empty()) {
+                    hunk_context_before.push_back(line.empty() ? "" : line.substr(1));
+                } else {
+                    hunk_context_after.push_back(line.empty() ? "" : line.substr(1));
+                }
+                hunk_old_left--;
+                hunk_new_left--;
+            } else if (c == '-') {
+                hunk_remove.push_back(line.substr(1));
+                hunk_old_left--;
+            } else if (c == '+') {
+                hunk_add.push_back(line_raw.substr(1));
+                hunk_new_left--;
+            } else {
+                std::cerr << "Native patch: malformed hunk line in " << patch_path << ": " << line << "\n";
+                return false;
+            }
+            if (hunk_old_left < 0 || hunk_new_left < 0) {
+                std::cerr << "Native patch: hunk line counts do not match its header in " << patch_path << "\n";
+                return false;
+            }
+            if (hunk_old_left == 0 && hunk_new_left == 0) {
+                if (!flush_hunk()) return false;
+            }
+        } else if (StartsWith(line, "+++ ")) {
             if (!save_current_file()) return false;
             std::string path_part = Trim(line.substr(4));
             size_t tab_pos = path_part.find('\t');
@@ -282,43 +315,80 @@ static bool ApplyUnifiedDiffNative(const std::string& patch_path, const std::str
             current_rel_target = path_part;
             std::string full_target = JoinPath(target_dir, current_rel_target);
             if (!FileExists(full_target)) {
-                if (verbose) std::cerr << "Native patch: target file not found: " << full_target << "\n";
+                std::cerr << "Native patch: target file not found: " << full_target << "\n";
                 return false;
             }
-            std::string existing = ReadTextFile(full_target);
-            target_lines = Split(existing, '\n');
+            target_lines = Split(ReadTextFile(full_target), '\n');
             if (!target_lines.empty() && target_lines.back().empty()) target_lines.pop_back();
+            size_t crlf_count = 0;
+            for (const auto& l : target_lines) {
+                if (!l.empty() && l.back() == '\r') crlf_count++;
+            }
+            target_crlf = !target_lines.empty() && crlf_count * 2 > target_lines.size();
+            line_offset = 0;
         } else if (StartsWith(line, "@@ ")) {
-            if (in_hunk) {
-                if (!flush_hunk()) return false;
+            if (current_rel_target.empty()) {
+                std::cerr << "Native patch: hunk before any target file in " << patch_path << "\n";
+                return false;
             }
-            size_t minus = line.find('-');
-            if (minus != std::string::npos) {
-                hunk_old_start = std::atoi(line.c_str() + minus + 1);
+            size_t minus = line.find(" -");
+            size_t plus = minus == std::string::npos ? std::string::npos : line.find(" +", minus);
+            if (minus == std::string::npos || plus == std::string::npos) {
+                std::cerr << "Native patch: malformed hunk header in " << patch_path << ": " << line << "\n";
+                return false;
             }
-            in_hunk = true;
-        } else if (in_hunk) {
-            if (line.empty()) {
-                if (hunk_remove.empty() && hunk_add.empty()) {
-                    hunk_context_before.push_back("");
-                } else {
-                    hunk_context_after.push_back("");
-                }
-            } else if (line[0] == ' ') {
-                if (hunk_remove.empty() && hunk_add.empty()) {
-                    hunk_context_before.push_back(line.substr(1));
-                } else {
-                    hunk_context_after.push_back(line.substr(1));
-                }
-            } else if (line[0] == '-') {
-                hunk_remove.push_back(line.substr(1));
-            } else if (line[0] == '+') {
-                hunk_add.push_back(line.substr(1));
-            }
+            parse_range(line, minus + 2, hunk_old_start, hunk_old_count);
+            int new_start = 0, new_count = 1;
+            parse_range(line, plus + 2, new_start, new_count);
+            hunk_old_left = hunk_old_count;
+            hunk_new_left = new_count;
+            hunk_remove.clear();
+            hunk_add.clear();
+            hunk_context_before.clear();
+            hunk_context_after.clear();
+            in_hunk = hunk_old_left > 0 || hunk_new_left > 0;
+            if (!in_hunk) return false;
         }
     }
 
+    if (in_hunk) {
+        std::cerr << "Native patch: truncated hunk in " << patch_path << "\n";
+        return false;
+    }
     if (!save_current_file()) return false;
+    if (results.empty()) {
+        std::cerr << "Native patch: no hunks found in " << patch_path << "\n";
+        return false;
+    }
+
+    for (const auto& r : results) {
+        if (!WriteTextFile(r.first, r.second)) return false;
+        if (verbose) std::cout << "Native patch: applied patch to " << r.first << "\n";
+    }
+    return true;
+}
+
+// Every file a patch names (+++ b/<path>, not /dev/null) must exist after applying.
+// Catches new files that a tool skipped while reporting success.
+static bool PatchTargetsExist(const std::string& patch_path, const std::string& target_dir, int strip) {
+    std::ifstream in(patch_path);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.compare(0, 4, "+++ ") != 0) continue;
+        std::string path = line.substr(4);
+        size_t tab = path.find('\t');
+        if (tab != std::string::npos) path = path.substr(0, tab);
+        if (path == "/dev/null") continue;
+        for (int i = 0; i < strip; i++) {
+            size_t slash = path.find('/');
+            if (slash == std::string::npos) break;
+            path = path.substr(slash + 1);
+        }
+        if (!FileExists(JoinPath(target_dir, path))) {
+            std::cerr << "Patch names a file that is missing after applying: " << target_dir << "/" << path << "\n";
+            return false;
+        }
+    }
     return true;
 }
 
@@ -335,41 +405,52 @@ bool BridgeEngine::ApplySinglePatch(const std::string& patch_path, const std::st
         "/dev/null";
 #endif
 
+    const std::string log_path = JoinPath(target_dir, ".uppbuilder-patch.log");
     std::stringstream cmd;
-    // 1. Try git apply (atomic and CRLF-resilient with --ignore-whitespace) from inside target_dir
-    // Capture git's diagnostics so a failure is explainable in verbose mode.
-    const std::string git_log = JoinPath(target_dir, ".uppbuilder-git-apply.log");
-    cmd << "cd \"" << target_dir << "\" && git apply --ignore-whitespace --unsafe-paths --whitespace=nowarn -p" << strip << " \"" << patch_path << "\" > \"" << git_log << "\" 2>&1";
+
+    // 1. GNU patch. A dry run writes nothing; the real run happens only when every
+    // hunk applies, so a partial application is never left behind. Not git-aware.
+    cmd << "patch --batch --dry-run --fuzz=0 -p" << strip << " -d \"" << target_dir << "\" < \"" << patch_path << "\" > \"" << log_path << "\" 2>&1";
     if (RunCommand(cmd.str()) == 0) {
-        std::remove(git_log.c_str());
+        cmd.str("");
+        cmd << "patch --batch --fuzz=0 -p" << strip << " -d \"" << target_dir << "\" < \"" << patch_path << "\" > \"" << log_path << "\" 2>&1";
+        if (RunCommand(cmd.str()) == 0 && PatchTargetsExist(patch_path, target_dir, strip)) {
+            std::remove(log_path.c_str());
+            if (verbose) std::cout << "Successfully applied patch " << patch_path << " via GNU patch (strict)\n";
+            return true;
+        }
+    }
+    if (verbose) std::cerr << "GNU patch (strict) did not apply " << patch_path << ":\n" << ReadTextFile(log_path) << "\n";
+    std::remove(log_path.c_str());
+
+    // 2. git apply inside target_dir. Run in a git repository subdirectory, git exits 0
+    // and prints "Skipped patch" for paths outside the current directory, and it writes
+    // nothing for new files inside git-ignored trees. Both are checked.
+    cmd.str("");
+    cmd << "cd \"" << target_dir << "\" && git apply --ignore-whitespace --unsafe-paths --whitespace=nowarn -p" << strip << " \"" << patch_path << "\" > \"" << log_path << "\" 2>&1";
+    int rc = RunCommand(cmd.str());
+    std::string log_text = ReadTextFile(log_path);
+    std::remove(log_path.c_str());
+    if (rc == 0 && log_text.find("Skipped patch") == std::string::npos && PatchTargetsExist(patch_path, target_dir, strip)) {
         if (verbose) std::cout << "Successfully applied patch " << patch_path << " via git apply (cd)\n";
         return true;
     }
-    if (verbose) {
-        std::string why = ReadTextFile(git_log);
-        std::cerr << "git apply (cd) failed for " << patch_path << " in " << target_dir << ":\n" << why << "\n";
-    }
-    std::remove(git_log.c_str());
+    if (verbose) std::cerr << "git apply (cd) did not apply " << patch_path << " in " << target_dir << ":\n" << log_text << "\n";
 
-    // 2. Try git apply with --directory
+    // 3. git apply with --directory; same checks.
     cmd.str("");
-    cmd << "git apply --ignore-whitespace --unsafe-paths --whitespace=nowarn --directory=\"" << target_dir << "\" -p" << strip << " \"" << patch_path << "\" > " << dev_null << " 2>&1";
-    if (RunCommand(cmd.str()) == 0) {
+    cmd << "git apply --ignore-whitespace --unsafe-paths --whitespace=nowarn --directory=\"" << target_dir << "\" -p" << strip << " \"" << patch_path << "\" > \"" << log_path << "\" 2>&1";
+    rc = RunCommand(cmd.str());
+    log_text = ReadTextFile(log_path);
+    std::remove(log_path.c_str());
+    if (rc == 0 && log_text.find("Skipped patch") == std::string::npos && PatchTargetsExist(patch_path, target_dir, strip)) {
         if (verbose) std::cout << "Successfully applied patch " << patch_path << " via git apply\n";
         return true;
     }
 
-    // 3. Try patch tool
-    cmd.str("");
-    cmd << "patch --batch -N --binary -p" << strip << " -d \"" << target_dir << "\" < \"" << patch_path << "\" > " << dev_null << " 2>&1";
-    if (RunCommand(cmd.str()) == 0) {
-        if (verbose) std::cout << "Successfully applied patch " << patch_path << " via patch tool\n";
-        return true;
-    }
-
-    // 4. Robust native C++ unified diff fallback
+    // 4. Native unified-diff applier: all hunks or nothing (see ApplyUnifiedDiffNative).
     if (ApplyUnifiedDiffNative(patch_path, target_dir, strip, verbose)) {
-        if (verbose) std::cout << "Successfully applied patch " << patch_path << " via native diff applier\n";
+        if (verbose) std::cout << "Successfully applied patch " << patch_path << " via native diff applier (git apply rejected it)\n";
         return true;
     }
 
@@ -603,6 +684,7 @@ bool BridgeEngine::MaterializeAppliedPatches(const std::string& upstream_uppsrc,
     // 4. Rewrite package manifests and includes across all staged packages
     RewriteManifestsAndIncludes(applied_dir, verbose);
 
+    bool patches_ok = true; // any failed patch makes the whole materialization fail
     // 5. Apply surgical patches
     if (DirectoryExists(patches_dir)) {
         for (const auto& rule : restructure_rules_) {
@@ -610,7 +692,7 @@ bool BridgeEngine::MaterializeAppliedPatches(const std::string& upstream_uppsrc,
             std::string dst_pkg_dir = JoinPath(applied_dir, rule.staged_rel_path);
             if (FileExists(patch_path) && DirectoryExists(dst_pkg_dir)) {
                 if (verbose) std::cout << "Applying patch to " << rule.staged_rel_path << ": " << patch_path << "\n";
-                ApplySinglePatch(patch_path, dst_pkg_dir, 1, verbose);
+                if (!ApplySinglePatch(patch_path, dst_pkg_dir, 1, verbose)) patches_ok = false;
             }
         }
 
@@ -627,7 +709,7 @@ bool BridgeEngine::MaterializeAppliedPatches(const std::string& upstream_uppsrc,
             std::string patch_path = JoinPath(patches_dir, item);
             if (DirectoryExists(dst_pkg_dir) && FileExists(patch_path)) {
                 if (verbose) std::cout << "Applying patch to " << pkg_name << ": " << patch_path << "\n";
-                ApplySinglePatch(patch_path, dst_pkg_dir, 1, verbose);
+                if (!ApplySinglePatch(patch_path, dst_pkg_dir, 1, verbose)) patches_ok = false;
             }
         }
     }
@@ -645,7 +727,7 @@ bool BridgeEngine::MaterializeAppliedPatches(const std::string& upstream_uppsrc,
     RewriteManifestsAndIncludes(applied_dir, verbose);
     CreateCompatibilityShims(applied_dir, verbose);
 
-    return true;
+    return patches_ok;
 }
 
 bool BridgeEngine::MaterializeAssembly(const std::string& upstream_assembly_dir,
@@ -688,6 +770,7 @@ bool BridgeEngine::MaterializeAssembly(const std::string& upstream_assembly_dir,
     // Rewrite package manifests and includes across all staged packages in this assembly
     RewriteManifestsAndIncludes(applied_dir, verbose);
 
+    bool patches_ok = true; // any failed patch makes the whole assembly fail
     // Apply surgical patches if present in patches_dir/<assembly_name> or patches_dir
     if (!patches_dir.empty() && DirectoryExists(patches_dir)) {
         std::string asm_patches = JoinPath(patches_dir, assembly_name);
@@ -699,12 +782,12 @@ bool BridgeEngine::MaterializeAssembly(const std::string& upstream_assembly_dir,
             std::string patch_path = JoinPath(pdir, item);
             if (DirectoryExists(dst_pkg_dir) && FileExists(patch_path)) {
                 if (verbose) std::cout << "Applying patch to " << assembly_name << "/" << pkg_name << ": " << patch_path << "\n";
-                ApplySinglePatch(patch_path, dst_pkg_dir, 1, verbose);
+                if (!ApplySinglePatch(patch_path, dst_pkg_dir, 1, verbose)) patches_ok = false;
             }
         }
     }
 
-    return true;
+    return patches_ok;
 }
 
 bool BridgeEngine::MaterializeAllAssemblies(const std::string& upstream_root,
@@ -719,6 +802,7 @@ bool BridgeEngine::MaterializeAllAssemblies(const std::string& upstream_root,
     }
 
     std::cout << "==> UppBuilder: Materializing all upstream assemblies into " << base_bazaarcore_dir << "...\n";
+    bool all_ok = true;
 
     // 1. uppsrc -> staged/uppsrc
     std::string upstream_uppsrc = JoinPath(upstream_root, "uppsrc");
@@ -727,7 +811,7 @@ bool BridgeEngine::MaterializeAllAssemblies(const std::string& upstream_root,
 
     if (DirectoryExists(upstream_uppsrc)) {
         std::cout << "  * Materializing assembly: uppsrc -> staged/uppsrc\n";
-        MaterializeAppliedPatches(upstream_uppsrc, staged_uppsrc, full_patches, force, verbose);
+        if (!MaterializeAppliedPatches(upstream_uppsrc, staged_uppsrc, full_patches, force, verbose)) all_ok = false;
     }
 
     // 2. Other assemblies: reference, tutorial, examples, upptst, autotest
@@ -737,12 +821,13 @@ bool BridgeEngine::MaterializeAllAssemblies(const std::string& upstream_root,
         std::string dst_dir = JoinPath(base_bazaarcore_dir, "staged/" + asm_name);
         if (DirectoryExists(src_dir)) {
             std::cout << "  * Materializing assembly: " << asm_name << " -> staged/" << asm_name << "\n";
-            MaterializeAssembly(src_dir, dst_dir, full_patches, force, verbose);
+            if (!MaterializeAssembly(src_dir, dst_dir, full_patches, force, verbose)) all_ok = false;
         }
     }
 
+    if (!all_ok) std::cerr << "Error: one or more upstream assemblies failed to materialize\n";
     std::cout << "==> UppBuilder: All upstream assemblies materialized successfully!\n";
-    return true;
+    return all_ok;
 }
 
 static std::string NormalizePatchHeaders(const std::string& diff_text, const std::string& upstream_dir, const std::string& staged_dir) {

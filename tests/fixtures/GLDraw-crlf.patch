@@ -1,0 +1,14 @@
+--- GLDraw_a/GLDraw.h	2026-12-18 16:52:58.280253624 +0200
++++ GLDraw_b/GLDraw.h	2026-12-18 16:52:58.296899499 +0200
+@@ -18,7 +18,11 @@
+ 
+ #define GL_COMB_OPT
+ 
++#if defined(__APPLE__)
++#include <OpenGL/gl.h>
++#else
+ #include <GL/gl.h>
++#endif
+ 
+ #ifdef Complex
+ #undef Complex
