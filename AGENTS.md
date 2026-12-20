@@ -199,3 +199,11 @@ uppbuilder TargetPackage --profile NativeClang
    (`NoAutoRebootWithLoggedOnUsers=1`) and all idle-sleep/hibernate timeouts set
    to 0 — unattended builds are safe from power management, not from manual
    reboots (relaunch commands live in the project handoffs).
+9. **VS toolset updates break .bm pins**: Visual Studio self-updates remove old
+   MSVC toolset dirs; a `.bm` with absolute `PATH`/`INCLUDE`/`LIB` (e.g.
+   `MSVS26x64.bm` pinning `14.51.36231`) then fails instantly and silently
+   (cl.exe "not found", empty build errors — 0.4 s failure with no compiler
+   output). After any VS update, bump the toolset version in the `.bm` files
+   (verified fix: 14.51.36231 → 14.52.37025 on 20.12.2026) or switch the `.bm`
+   to vcvars-discovered paths. Also note `Get-Process DeepCfrTrainer` will not
+   match a process named `DeepCfrTrainer-release` — wildcard the name.
