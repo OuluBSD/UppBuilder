@@ -167,3 +167,35 @@ uppbuilder overlay info DevUtil/UppBuilder
 # Build with a specific target profile (overriding method, USE flags, and cache):
 uppbuilder TargetPackage --profile NativeClang
 ```
+
+---
+
+## 🪟 Windows (MSVC) Notes — verified 2026-12-20 on the HX90 build machine
+
+1. **Native build driver**: `uppbuilder.exe` builds and runs natively on Windows
+   (repo root; MSVC method key `MSVS22x64`). Proof output:
+   `BazaarCore\bin\MSVS22x64-Blitz-Debug-Debug_Full-Msc-Shared-Win32\Manager.exe`
+   (exe + .pdb + .ilk).
+2. **MSVC environment**: run builds from a `vcvars64`-initialized prompt (VS 18;
+   `vswhere.exe` under `C:\Program Files (x86)\Microsoft Visual Studio\Installer\`
+   probes the installation).
+3. **Runtime DLLs**: built executables need `C:\Users\sblo\vcpkg\installed\x64-windows\bin`
+   on PATH to launch (vcpkg provider tree).
+4. **umk fallback proven**: `C:\Users\sblo\upp\umk.exe` built DeepCfrTrainer
+   debug+release standalone (output dirs `MSVS22x64-Blitz-Console-Debug-Debug_Full-*-Win32`,
+   `MSVS22x64-Blitz-Gui-Msc-Release-Shared-Win32`).
+5. **Debug vs release**: debug is ~12x slower on real workloads (DeepCfrTrainer A/B:
+   13541 s vs 1099 s per iteration, identical trajectories to the same seed).
+   Use release for results; debug only to check for crashes; reproduce a release
+   crash, then rerun under debug + debugger for call stacks.
+6. **PDB discipline**: `.pdb` lands in the method output dir — copy it next to any
+   copied `.exe`, else debugger/probe stacks resolve to addresses only.
+7. **SMB-share sources** (repos on `Z:`): configure git before any commit flow:
+   `git config --global --add safe.directory Z:/home/sblo/<repo>` and
+   `git config --global core.longpaths true` (dubious-ownership and >260-char
+   filename failures are otherwise guaranteed; dangling symlink dirs produce
+   `git add` warnings but do not block commits).
+8. **Power management**: Windows Update auto-reboot disabled
+   (`NoAutoRebootWithLoggedOnUsers=1`) and all idle-sleep/hibernate timeouts set
+   to 0 — unattended builds are safe from power management, not from manual
+   reboots (relaunch commands live in the project handoffs).
