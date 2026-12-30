@@ -1467,8 +1467,9 @@ int main(int argc, char* argv[]) {
             }
 
             // Technical slot bin/<CONFIG_KEY>/<target>: symlink into the shared cache
+            // (relative path must originate at the slot's own directory, not bin/)
             std::string tech_entry = JoinPath(JoinPath(bin_dir, config_key), binary_name);
-            std::string rel_to_cache = RelativePathFrom(bin_dir, actual_binary);
+            std::string rel_to_cache = RelativePathFrom(GetParentDir(tech_entry), actual_binary);
             if (CreateEntrypoint(actual_binary, tech_entry, rel_to_cache)) {
                 std::cout << "==> UppBuilder: Technical binary: " << tech_entry << " -> " << rel_to_cache << "\n";
             }
