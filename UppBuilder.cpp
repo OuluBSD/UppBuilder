@@ -310,6 +310,56 @@ bool CreateEntrypoint(const std::string& technical_binary,
 #endif
 }
 
+std::string RelativePathFrom(const std::string& from_dir, const std::string& target) {
+    auto lex_abs = [](const std::string& p) -> std::string {
+        std::string s = NormalizePath(p);
+        if (!s.empty() && s[0] != '/') {
+#ifndef _WIN32
+            s = JoinPath(GetCurrentDir(), s);
+#else
+            if (!(s.size() >= 2 && s[1] == ':'))
+                s = JoinPath(GetCurrentDir(), s);
+#endif
+        }
+        return s;
+    };
+    auto norm = [](const std::string& s) -> std::string {
+        std::vector<std::string> out;
+        bool absolute = !s.empty() && s[0] == '/';
+        for (const auto& part : Split(s, '/')) {
+            if (part.empty() || part == ".") continue;
+            if (part == "..") {
+                if (!out.empty() && out.back() != "..") out.pop_back();
+                else if (!absolute) out.push_back("..");
+                continue;
+            }
+            out.push_back(part);
+        }
+        std::string r;
+        if (absolute) r += "/";
+        r += JoinStrings(out, "/");
+        return r;
+    };
+    std::string a = norm(lex_abs(from_dir));
+    std::string b = norm(lex_abs(target));
+    std::vector<std::string> av = Split(a, '/'), bv = Split(b, '/');
+    if (!av.empty() && av[0].empty()) av.erase(av.begin());
+    if (!bv.empty() && bv[0].empty()) bv.erase(bv.begin());
+    size_t i = 0;
+    while (i < av.size() && i < bv.size() && av[i] == bv[i]) ++i;
+    if (i == 0 && !av.empty() && !bv.empty()) {
+        // Different roots (drive letters etc.): keep the absolute target.
+        return b;
+    }
+    std::string rel;
+    for (size_t k = i; k < av.size(); ++k) rel += "../";
+    for (size_t k = i; k < bv.size(); ++k) {
+        if (k > i) rel += "/";
+        rel += bv[k];
+    }
+    return rel.empty() ? b : rel;
+}
+
 int RunCommand(const std::string& cmd) {
     int ret = std::system(cmd.c_str());
 #ifndef _WIN32

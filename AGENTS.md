@@ -30,9 +30,11 @@ UppBootstrap  -->  UppBuilder  -->  BazaarCore  -->  Downstream Repos
 2. **Strict Exit Codes**:
    - Return `0` strictly when build or analysis succeeds.
    - Return non-zero (`1`) on any compiler failure, link failure, circular dependency failure, or missing package. Never swallow errors.
-3. **Deterministic Output Paths**:
-   - All technical binaries are placed into `bin/<CONFIG_KEY>/<target>` (e.g., `bin/CLANG-Blitz-Clang-Debug-Debug_Full-Linux-Mt-Posix-Shared/ManagerSkylark`).
-   - User-friendly entrypoints (`bin/<target>` and `bin/<subpath>/<target>`) are created as relative symlinks on POSIX, or copied on Windows when unprivileged.
+3. **Deterministic Shared-Cache Output Paths**:
+   - Technical binaries are placed into a single machine-wide artifact tree: `<output_cache>/<CONFIG_KEY>/<target>` (e.g., `~/.cache/upp.out/CLANG.Blitz.Debug.Debug_Full.Shared/ManagerSkylark`). The cache root comes from the selected target profile's `OUTPUT_CACHE` (`~/.cache/upp.out` on POSIX, `%LOCALAPPDATA%/u++/out` on Windows by default) and is passed to umk as `--out-dir`, so every repository shares one tree: an identical package+config combination is compiled once machine-wide, the way upstream umk/TheIDE behaves.
+   - `CONFIG_KEY` follows umk's dot convention `<METHOD>.<Sorted.InitCaps.Flags>` (e.g., `CLANG.Blitz.Debug.Debug_Full.Shared.Tui`); platform and builder tokens are intentionally absent because the cache is host-local and the method name already encodes the builder.
+   - Repo-local `bin/<CONFIG_KEY>/<target>` plus user-friendly entrypoints (`bin/<target>` and `bin/<subpath>/<target>`) are created as relative symlinks into the cache on POSIX, or copied on Windows when unprivileged.
+   - Caveat: two checkouts/worktrees building the same target name with the same config share one technical file (last build wins until a source change forces a relink) — the same semantics upstream umk had with its single output directory.
 4. **Non-Destructive Upstream**:
    - Upstream `ultimatepp/uppsrc` is never modified directly. Changes are projected via staging overlays or materialized into `BazaarCore/staged/uppsrc`.
 
@@ -51,10 +53,10 @@ UppBootstrap  -->  UppBuilder  -->  BazaarCore  -->  Downstream Repos
 | **USE Model** | [`UseModel.h`](file:///home/sblo/OuluBSD/UppBuilder/UseModel.h), [`UseModel.cpp`](file:///home/sblo/OuluBSD/UppBuilder/UseModel.cpp) | Semantic USE flags, scopes (`global`, `accepted`, `main_only`), transitions, conflict detection, and compilation flag projection. |
 | **Policy Engine** | [`PolicyEngine.h`](file:///home/sblo/OuluBSD/UppBuilder/PolicyEngine.h), [`PolicyEngine.cpp`](file:///home/sblo/OuluBSD/UppBuilder/PolicyEngine.cpp) | Portage-style `.uppbuilder/` hierarchy parser (`make.conf`, `package.use`, `package.mask`, `package.force`). |
 | **EscBuild Parser** | [`EscBuildParser.h`](file:///home/sblo/OuluBSD/UppBuilder/EscBuildParser.h), [`EscBuildParser.cpp`](file:///home/sblo/OuluBSD/UppBuilder/EscBuildParser.cpp) | U++ Esc-syntax parser extracting `.escbuild` metadata, functions (`src_unpack`, `src_compile`, `src_install`), providers, and dependencies. |
-| **Profile Manager** | [`ProfileManager.h`](file:///home/sblo/OuluBSD/UppBuilder/ProfileManager.h), [`ProfileManager.cpp`](file:///home/sblo/OuluBSD/UppBuilder/ProfileManager.cpp) | Target profile resolution (`NativeClang`, `NativeGcc`, `MsvcX64`, `WasmBrowser`), profile inheritance, and shared global build cache resolution (`~/.cache/upp.out`, `%LOCALAPPDATA%/u++/out`). |
+| **Profile Manager** | [`ProfileManager.h`](file:///home/sblo/OuluBSD/UppBuilder/ProfileManager.h), [`ProfileManager.cpp`](file:///home/sblo/OuluBSD/UppBuilder/ProfileManager.cpp) | Target profile resolution (`NativeClang`, `NativeGcc`, `MsvcX64`, `WasmBrowser`), profile inheritance, and shared global build cache resolution (`OUTPUT_CACHE` in make.conf; default `~/.cache/upp.out`, `%LOCALAPPDATA%/u++/out`) used as the technical output root and passed to umk as `--out-dir`. |
 | **Provider Planner** | [`ProviderPlanner.h`](file:///home/sblo/OuluBSD/UppBuilder/ProviderPlanner.h), [`ProviderPlanner.cpp`](file:///home/sblo/OuluBSD/UppBuilder/ProviderPlanner.cpp) | Cross-platform capability resolver for `Virtual/*` dependencies (`vcpkg`, `apt-get`, `brew`, `plugin/*`). |
 | **Overlay Manager** | [`OverlayManager.h`](file:///home/sblo/OuluBSD/UppBuilder/OverlayManager.h), [`OverlayManager.cpp`](file:///home/sblo/OuluBSD/UppBuilder/OverlayManager.cpp) | Portage-style overlay discovery, package traversal across CapitalCase categories, package search, and git overlay synchronization. |
-| **Umk Driver** | [`UmkDriver.h`](UmkDriver.h), [`UmkDriver.cpp`](UmkDriver.cpp) | Discovers `umk`, scans `~/.config/u++/theide/*.bm` build methods, generates canonical config keys, and executes compilation jobs. |
+| **Umk Driver** | [`UmkDriver.h`](UmkDriver.h), [`UmkDriver.cpp`](UmkDriver.cpp) | Discovers `umk`, scans `~/.config/u++/theide/*.bm` build methods, generates canonical config keys (umk dot convention `<METHOD>.<Flags>`), passes the shared cache root as `--out-dir`, and executes compilation jobs. |
 | **Runtime Harvester**| [`RuntimeDeps.h`](RuntimeDeps.h), [`RuntimeDeps.cpp`](RuntimeDeps.cpp) | Recursively scans ELF `DT_NEEDED`, PE import tables, or Mach-O `LC_LOAD_DYLIB` to bundle dynamic dependencies with `--copy-deps`. |
 | **Shared Utilities**| [`UppBuilder.h`](UppBuilder.h), [`UppBuilder.cpp`](UppBuilder.cpp) | Cross-platform filesystem helpers, string processing, child process spawning, and entrypoint creation. |
 
@@ -207,3 +209,25 @@ uppbuilder TargetPackage --profile NativeClang
    (verified fix: 14.51.36231 → 14.52.37025 on 20.12.2026) or switch the `.bm`
    to vcvars-discovered paths. Also note `Get-Process DeepCfrTrainer` will not
    match a process named `DeepCfrTrainer-release` — wildcard the name.
+
+---
+
+### 6. Windows-equivalent builds under Wine + MSYS2
+
+`scripts/wine-build.sh` runs the Windows `uppbuilder.exe` under Wine with the MSYS2
+clang64 toolchain. It uses a persistent work directory by default (`~/.cache/wine-uppbuild`)
+and the shared MSYS2 location by default (`/yhteinen/active/msys64`). Override either with
+`WB` or `MSYS_ROOT` when the paths differ:
+
+```bash
+WB="$HOME/.cache/wine-uppbuild" \
+MSYS_ROOT=/yhteinen/active/msys64 \
+  scripts/wine-build.sh "$HOME/OuluBSD/SoftScript" tests/PythonVM
+```
+
+The work directory must already contain `bin/umk.exe`, `bin/uppbuilder.exe`, and
+`bin/CLANGMSYS.bm`; `deps/include` and `deps/lib` hold extra headers and libraries such
+as xxHash. Install the same build method in Wine's `%APPDATA%\\u++\\theide` directory.
+See [`scripts/CLANGMSYS.bm.example`](scripts/CLANGMSYS.bm.example) for the method settings.
+Do not run MSYS2 `pacman` under Wine; use the host MSYS2 installation and its existing
+packages. This recipe validates MinGW clang builds and does not replace MSVC CI.

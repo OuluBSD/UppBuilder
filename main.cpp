@@ -1400,7 +1400,15 @@ int main(int argc, char* argv[]) {
         effective_flags = JoinStrings(flag_list, " ");
     }
 
-    // Deterministic configuration key (matching umk output structure)
+    // Shared artifact cache: technical binaries and umk intermediates live under
+    // one machine-wide tree (profile OUTPUT_CACHE, default ~/.cache/upp.out) so
+    // identical package+config combinations are compiled once across all repos.
+    // The repo's bin/<CONFIG_KEY>/ keeps symlink entrypoints into that tree.
+    std::string output_cache = target_profile.output_cache;
+    if (output_cache.empty()) output_cache = ProfileManager::GetDefaultOutputCache();
+    output_cache = GetAbsolutePath(output_cache);
+
+    // Deterministic configuration key (umk dot convention: METHOD.Flags...)
     std::string config_key = umk_driver.ComputeConfigKey(method, effective_flags, release, true, shared_mode, false);
 
     bool is_default_output = output_path.empty();
@@ -1409,15 +1417,16 @@ int main(int argc, char* argv[]) {
     binary_name += ".exe";
 #endif
 
-    // Target technical binary location: bin/<CONFIG_KEY>/<target_name>
+    // Target technical binary location: <output_cache>/<CONFIG_KEY>/<target_name>
     if (is_default_output) {
-        std::string technical_dir = JoinPath(JoinPath(repo_root, "bin"), config_key);
+        std::string technical_dir = JoinPath(output_cache, config_key);
         output_path = JoinPath(technical_dir, binary_name);
     }
 
     if (verbose) {
         std::cout << "Target:     " << target_pkg << "\n";
         std::cout << "ConfigKey:  " << config_key << "\n";
+        std::cout << "Cache:      " << output_cache << "\n";
         std::cout << "Output:     " << output_path << "\n";
         std::cout << "Method:     " << method.name << " (" << method.path << ")\n";
         std::cout << "umk:        " << umk_exe << "\n";
@@ -1427,6 +1436,7 @@ int main(int argc, char* argv[]) {
                                      effective_assembly_roots,
                                      resolved_target,
                                      method.path,
+                                     output_cache,
                                      output_path,
                                      effective_flags,
                                      release,
@@ -1449,18 +1459,24 @@ int main(int argc, char* argv[]) {
 
         if (is_default_output) {
             std::string bin_dir = JoinPath(repo_root, "bin");
-            std::string top_entry = JoinPath(bin_dir, binary_name);
-            std::string rel_to_tech = config_key + "/" + binary_name;
 
             if (is_app_bundle) {
-                rel_to_tech = config_key + "/" + binary_name + ".app/Contents/MacOS/" + binary_name;
                 std::string app_entry = JoinPath(bin_dir, binary_name + ".app");
-                std::string rel_app = config_key + "/" + binary_name + ".app";
+                std::string rel_app = RelativePathFrom(bin_dir, app_bundle_path);
                 CreateEntrypoint(app_bundle_path, app_entry, rel_app);
             }
 
-            if (CreateEntrypoint(actual_binary, top_entry, rel_to_tech)) {
-                std::cout << "==> UppBuilder: Entrypoint created: " << top_entry << " -> " << rel_to_tech << "\n";
+            // Technical slot bin/<CONFIG_KEY>/<target>: symlink into the shared cache
+            std::string tech_entry = JoinPath(JoinPath(bin_dir, config_key), binary_name);
+            std::string rel_to_cache = RelativePathFrom(bin_dir, actual_binary);
+            if (CreateEntrypoint(actual_binary, tech_entry, rel_to_cache)) {
+                std::cout << "==> UppBuilder: Technical binary: " << tech_entry << " -> " << rel_to_cache << "\n";
+            }
+
+            std::string top_entry = JoinPath(bin_dir, binary_name);
+            std::string rel_top = RelativePathFrom(bin_dir, actual_binary);
+            if (CreateEntrypoint(actual_binary, top_entry, rel_top)) {
+                std::cout << "==> UppBuilder: Entrypoint created: " << top_entry << " -> " << rel_top << "\n";
             }
 
             // If target_pkg has a subfolder (e.g. ide/Android, DevEnv/App), also create bin/<target_pkg>
@@ -1472,20 +1488,13 @@ int main(int argc, char* argv[]) {
 #ifdef _WIN32
                 if (!EndsWith(sub_entry, ".exe")) sub_entry += ".exe";
 #endif
-                int depth = 0;
-                for (size_t k = 0; k <= slash_pos; ++k) {
-                    if (normalized_pkg[k] == '/') depth++;
-                }
-                std::string prefix;
-                for (int d = 0; d < depth; ++d) prefix += "../";
-                std::string sub_rel = prefix + config_key + "/" + binary_name;
                 if (is_app_bundle) {
-                    sub_rel = prefix + config_key + "/" + binary_name + ".app/Contents/MacOS/" + binary_name;
                     std::string sub_app_entry = sub_entry + ".app";
-                    std::string sub_app_rel = prefix + config_key + "/" + binary_name + ".app";
-                    CreateEntrypoint(app_bundle_path, sub_app_entry, sub_app_rel);
+                    CreateEntrypoint(app_bundle_path, sub_app_entry,
+                                     RelativePathFrom(GetParentDir(sub_app_entry), app_bundle_path));
                 }
 
+                std::string sub_rel = RelativePathFrom(GetParentDir(sub_entry), actual_binary);
                 if (CreateEntrypoint(actual_binary, sub_entry, sub_rel)) {
                     std::cout << "==> UppBuilder: Entrypoint created: " << sub_entry << " -> " << sub_rel << "\n";
                 }

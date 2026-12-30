@@ -90,6 +90,10 @@ bool RemoveDirectoryRecursive(const std::string& path);
 bool CreateEntrypoint(const std::string& technical_binary,
                       const std::string& entrypoint_path,
                       const std::string& relative_target);
+// Lexically computes a relative path from from_dir to target (no filesystem access;
+// works before the target exists). Falls back to the absolute target when the
+// two paths share no common root (e.g. different Windows drive letters).
+std::string RelativePathFrom(const std::string& from_dir, const std::string& target);
 int RunCommand(const std::string& cmd);
 std::string CaptureCommand(const std::string& cmd, int* out_exit_code = nullptr);
 

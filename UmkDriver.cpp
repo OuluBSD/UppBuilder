@@ -147,18 +147,10 @@ std::string UmkDriver::ComputeConfigKey(const BuildMethodInfo& method,
                                        bool minimal_debug) const {
     std::set<std::string> flags;
 
-    // Builder flag
+    // The builder is already represented by the method name prefix, mirroring
+    // umk's OutDir() which excludes the BUILDER token from the config directory.
     std::string b_upper = ToUpper(method.builder);
     std::string n_upper = ToUpper(method.name);
-    if (b_upper.find("CLANG") != std::string::npos || n_upper.find("CLANG") != std::string::npos) {
-        flags.insert("Clang");
-    } else if (b_upper.find("GCC") != std::string::npos || n_upper.find("GCC") != std::string::npos ||
-               b_upper.find("MINGW") != std::string::npos || n_upper.find("MINGW") != std::string::npos) {
-        flags.insert("Gcc");
-    } else if (b_upper.find("MSC") != std::string::npos || n_upper.find("MSC") != std::string::npos ||
-               b_upper.find("MSVS") != std::string::npos || n_upper.find("MSVS") != std::string::npos) {
-        flags.insert("Msc");
-    }
 
     // Blitz
     if (blitz) {
@@ -179,27 +171,8 @@ std::string UmkDriver::ComputeConfigKey(const BuildMethodInfo& method,
         }
     }
 
-    // Platform flags
-#if defined(__linux__) || defined(__gnu_linux__)
-    flags.insert("Linux");
-    flags.insert("Posix");
-#elif defined(_WIN32)
-    flags.insert("Win32");
-#elif defined(__APPLE__)
-    flags.insert("Cocoa");
-    flags.insert("Posix");
-    flags.insert("Osx");
-#elif defined(__FreeBSD__)
-    flags.insert("Freebsd");
-    flags.insert("Posix");
-    flags.insert("Bsd");
-#elif defined(__OpenBSD__)
-    flags.insert("Openbsd");
-    flags.insert("Posix");
-    flags.insert("Bsd");
-#else
-    flags.insert("Posix");
-#endif
+    // No platform tokens: the shared cache is host-local, and umk's OutDir()
+    // does not put platform flags into the config directory name either.
 
     // Shared / Static
     bool is_shared = false;
@@ -250,10 +223,10 @@ std::string UmkDriver::ComputeConfigKey(const BuildMethodInfo& method,
         }
     }
 
-    // Build key: <METHOD_NAME>-<Sorted_Flags>
+    // Build key: <METHOD_NAME>.<Sorted.InitCaps.Flags> (umk dot convention)
     std::string key = method.name;
     for (const auto& f : flags) {
-        key += "-" + f;
+        key += "." + f;
     }
     return key;
 }
@@ -262,6 +235,7 @@ int UmkDriver::ExecuteBuild(const std::string& umk_exe,
                            const std::vector<std::string>& assembly_roots,
                            const std::string& target_package,
                            const std::string& method_path,
+                           const std::string& out_dir,
                            const std::string& output_binary,
                            const std::string& flags,
                            bool release,
@@ -302,6 +276,13 @@ int UmkDriver::ExecuteBuild(const std::string& umk_exe,
     umk_opts += "uH" + std::to_string(conc);
     if (clean) umk_opts += "a";
     ss << " " << umk_opts;
+
+    // Shared artifact tree: every repo builds into the same cache root so that
+    // identical package+config combinations are compiled once machine-wide.
+    if (!out_dir.empty()) {
+        RealizeDirectory(out_dir);
+        ss << " --out-dir \"" << out_dir << "\"";
+    }
 
     std::string active_flags;
     std::vector<std::string> raw_tokens = Split(flags, ' ');
