@@ -876,6 +876,10 @@ int main(int argc, char* argv[]) {
         return watcher.Run(w_opt) ? 0 : 1;
     }
 
+    // Build mode honors the persisted active profile like every other command path,
+    // so OUTPUT_CACHE/method defaults apply without repeating --profile on each call.
+    if (selected_profile.empty())
+        selected_profile = ProfileManager::GetActiveProfileName(custom_overlay_dir);
     TargetProfile target_profile;
     if (!selected_profile.empty()) {
         target_profile = ProfileManager::LoadProfile(selected_profile, custom_overlay_dir);
